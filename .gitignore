@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.venv/
+.env/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Data
+*.npy
+*.h5
+*.snirf
+*.pkl
+*.mat
+*.csv
+*.tsv
+datasets/
+logs/
+results/
+cedalion/
+datasets/
