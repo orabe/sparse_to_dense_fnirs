@@ -28,6 +28,7 @@ __pycache__/
 *.sh
 *.out
 *.err
+*.log
 
 # Singularity
 *.sif
