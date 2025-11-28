@@ -6,6 +6,9 @@ __pycache__/
 .venv/
 .env/
 
+# MacOS
+.DS_Store
+
 # Jupyter
 .ipynb_checkpoints/
 
@@ -16,10 +19,24 @@ __pycache__/
 *.snirf
 *.pkl
 *.mat
+*.txt
 *.csv
 *.tsv
+*.png
+*.json
+*.npy
+*.sh
+*.out
+*.err
+
+# Singularity
+*.sif
+*.def
+
 datasets/
 logs/
 results/
 cedalion/
 datasets/
+xkb/
+.vscode/
