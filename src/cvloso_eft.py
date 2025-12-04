@@ -72,7 +72,7 @@ def main():
         },
     }
 
-    lr = 1e-3
+    lr = 1e-4
     batch_size = 32
     use_preloaded_dataset = True
     
@@ -98,13 +98,13 @@ def main():
         "/home/orabe/sparse_to_dense_fnirs/datasets/processed",
         dataset_name,
         "frq{}",
-        "meta_event_{}.pkl",
+        "meta_event_{}_new.pkl",
     )
 
     files_to_sessions_name = os.path.join(
         "/home/orabe/sparse_to_dense_fnirs/datasets/processed",
         dataset_name,
-        "files_to_sessions.pkl",
+        "files_to_sessions_new.pkl",
     )
     
     meta_events = []
@@ -260,7 +260,7 @@ def main():
             temp = np.array(mats)
             
             np.save(
-                os.path.join(loss_dir, 'mats_{}_{}'.format(model_name, REMOVE_SUB)),
+                os.path.join(loss_dir, 'mats_{}_{}_new'.format(model_name, REMOVE_SUB)),
                 np.array(mats)
             )
 

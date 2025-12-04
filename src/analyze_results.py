@@ -1,12 +1,14 @@
 import glob
 import math
+import colorsys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Sequence, Tuple
 
 import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.legend_handler import HandlerTuple
 
 
 SPLIT_COLUMNS = {
@@ -17,6 +19,97 @@ SPLIT_COLUMNS = {
     'test_loss': 4,
     'test_f1': 5,
 }
+SPLIT_ORDER = ('train', 'val', 'test')
+SPLIT_GRADIENT_FACTORS = {
+    'train': 1.4,
+    'val': 1.0,
+    'test': 0.6,
+}
+SPLIT_GRADIENT_LEVEL_LABELS = {
+    'train': 'light',
+    'val': 'mid',
+    'test': 'dark',
+}
+GRADIENT_LEGEND_BASE_COLOR = (0.12156862745098039, 0.4666666666666667, 0.7058823529411765)
+SPLIT_LINE_KWARGS = {
+    'train': {'lw': 2.5, 'ls': '-', 'alpha': 0.9},
+    'val': {'lw': 2.5, 'ls': '-', 'alpha': 0.9},
+    'test': {'lw': 2.5, 'ls': '-', 'alpha': 0.9},
+}
+
+
+def split_legend_label(split_key: str) -> str:
+    level = SPLIT_GRADIENT_LEVEL_LABELS[split_key]
+    return f"{split_key.capitalize()} ({level} shade)"
+
+
+def adjust_lightness(color: Tuple[float, float, float], factor: float) -> Tuple[float, float, float]:
+    r, g, b = color[:3]
+    h, l, s = colorsys.rgb_to_hls(r, g, b)
+    l = max(0.05, min(0.95, l * factor))
+    r2, g2, b2 = colorsys.hls_to_rgb(h, l, s)
+    return (r2, g2, b2)
+
+
+def split_color_for_model(model_name: str, model_colors: Dict[str, Tuple[float, float, float]], split_key: str) -> Tuple[float, float, float]:
+    base_color = model_colors.get(model_name, GRADIENT_LEGEND_BASE_COLOR)
+    return adjust_lightness(base_color, SPLIT_GRADIENT_FACTORS[split_key])
+
+
+def get_split_line_kwargs(split_key: str, *, legend: bool = False) -> Dict[str, float]:
+    kwargs = SPLIT_LINE_KWARGS[split_key].copy()
+    if legend:
+        kwargs.pop('alpha', None)
+    return kwargs
+
+
+def make_split_line_handles(
+    model_names: Sequence[str],
+    model_colors: Dict[str, Tuple[float, float, float]],
+    splits: Sequence[str] | None = None,
+) -> List[Tuple[Tuple[Line2D, ...], str]]:
+    handles: List[Tuple[Tuple[Line2D, ...], str]] = []
+    valid_models = [name for name in model_names if name in model_colors]
+    if not valid_models:
+        return handles
+    use_splits = splits if splits is not None else SPLIT_ORDER
+    for split in use_splits:
+        kwargs = get_split_line_kwargs(split, legend=True)
+        lines = tuple(
+            Line2D(
+                [],
+                [],
+                color=split_color_for_model(name, model_colors, split),
+                **kwargs,
+            )
+            for name in valid_models
+        )
+        if lines:
+            handles.append((lines, split_legend_label(split)))
+    return handles
+
+
+def make_split_patch_handles(
+    model_names: Sequence[str],
+    model_colors: Dict[str, Tuple[float, float, float]],
+    splits: Sequence[str] | None = None,
+) -> List[Tuple[Tuple[Patch, ...], str]]:
+    handles: List[Tuple[Tuple[Patch, ...], str]] = []
+    valid_models = [name for name in model_names if name in model_colors]
+    if not valid_models:
+        return handles
+    use_splits = splits if splits is not None else SPLIT_ORDER
+    for split in use_splits:
+        patches = tuple(
+            Patch(
+                facecolor=split_color_for_model(name, model_colors, split),
+                edgecolor='black',
+            )
+            for name in valid_models
+        )
+        if patches:
+            handles.append((patches, split_legend_label(split)))
+    return handles
 
 # Simple configuration block for users who prefer editing variables directly.
 TRAINING_ROOT = Path("training")
@@ -24,8 +117,8 @@ OUTPUT_ROOT = Path("analysis_results")
 SUBJECT_GRID_COLS = 3
 DATASET_MODELS = {
     "BallSqueezingHD_modified": [
-        "CNN2D_BaselineV2_lr1e-3",
-        # "CNN2D_BaselineV2_lr1e-4",
+        # "CNN2D_BaselineV2_lr1e-3",
+        "CNN2D_BaselineV2_lr1e-4",
         # "CNN2D_BaselineV2_lr1e-5",
         # "CNN2D_BaselineV2_lr1e-6",
         # "CNN2D_BaselineV2_lr1e-7",
@@ -33,12 +126,12 @@ DATASET_MODELS = {
     "FreshMotor": [
         "CNN2D_BaselineV2_lr1e-3",
     ],
-    "BallSqueezingHD_modified_plus_FreshMotor": [
-        "CNN2D_BaselineV2_lr1e-3_mix10",
-        "CNN2D_BaselineV2_lr1e-3_mix20",
-        "CNN2D_BaselineV2_lr1e-3_mix50",
-        "CNN2D_BaselineV2_lr1e-3_mix100",
-    ],
+    # "BallSqueezingHD_modified_plus_FreshMotor": [
+    #     "CNN2D_BaselineV2_lr1e-3_mix10",
+    #     "CNN2D_BaselineV2_lr1e-3_mix20",
+    #     "CNN2D_BaselineV2_lr1e-3_mix50",
+    #     "CNN2D_BaselineV2_lr1e-3_mix100",
+    # ],
 }
 
 # Width (fraction of figure) reserved for legends placed to the right
@@ -220,10 +313,26 @@ def plot_metric_train_test_multi(dataset_models_labeled, models_data, output_dir
                         continue
                     train = arr[:, SPLIT_COLUMNS['train_f1' if metric_prefix == 'f1' else 'train_loss']]
                     test = arr[:, SPLIT_COLUMNS['test_f1' if metric_prefix == 'f1' else 'test_loss']]
+                    val = arr[:, SPLIT_COLUMNS['val_f1' if metric_prefix == 'f1' else 'val_loss']]
                     epochs = np.arange(len(train))
-                    color = model_colors.get(model_name, 'C0')
-                    ax.plot(epochs, train, color=color, linestyle='-', linewidth=3.5, alpha=0.95)
-                    ax.plot(epochs, test, color=color, linestyle='-', linewidth=1.25, alpha=0.9)
+                    ax.plot(
+                        epochs,
+                        train,
+                        color=split_color_for_model(model_name, model_colors, 'train'),
+                        **SPLIT_LINE_KWARGS['train'],
+                    )
+                    ax.plot(
+                        epochs,
+                        test,
+                        color=split_color_for_model(model_name, model_colors, 'test'),
+                        **SPLIT_LINE_KWARGS['test'],
+                    )
+                    ax.plot(
+                        epochs,
+                        val,
+                        color=split_color_for_model(model_name, model_colors, 'val'),
+                        **SPLIT_LINE_KWARGS['val'],
+                    )
                 ax.set_title(subject)
                 ax.set_xlabel("Epoch")
                 ax.set_ylabel(ylabel)
@@ -233,15 +342,29 @@ def plot_metric_train_test_multi(dataset_models_labeled, models_data, output_dir
         # advance the row offset for the next dataset block
         row_offset += rows_each[d_idx]
 
-    model_handles = [Line2D([], [], color=model_colors.get(m), lw=3, label=m) for m in model_order if m in model_colors]
-    split_handles = [
-        Line2D([], [], color='black', linestyle='-', lw=3.5, label='Train'),
-        Line2D([], [], color='black', linestyle='-', lw=1.25, label='Test'),
+    model_handles = [
+        Line2D([], [], color=split_color_for_model(m, model_colors, 'val'), lw=3, label=m)
+        for m in model_order
+        if m in model_colors
     ]
-    legend_handles = model_handles + split_handles
+    split_handles = make_split_line_handles(model_order, model_colors)
+    legend_handles: List[object] = model_handles.copy()
+    legend_labels: List[str] = [h.get_label() for h in model_handles]
+    for handle, label in split_handles:
+        legend_handles.append(handle)
+        legend_labels.append(label)
     # place legend in the dedicated legend axis returned by make_grid_with_right_legend
     if legend_handles:
-        legend_ax.legend(legend_handles, [h.get_label() for h in legend_handles], loc='center', ncol=1, frameon=True, title="Legend")
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
+        legend_ax.legend(
+            legend_handles,
+            legend_labels,
+            loc='center',
+            ncol=1,
+            frameon=True,
+            title="Legend",
+            handler_map=handler_map,
+        )
     fig.suptitle(f"Subjects - {metric_prefix.upper()} Train/Test (by dataset)")
     fig.tight_layout()
     save_path = output_dir / f"subjects_{metric_prefix}_train_test.png"
@@ -269,7 +392,7 @@ def plot_f1_bar_subjects_multi(dataset_models_labeled, models_data, output_dir: 
     rows_total = sum(rows_each) if rows_each else 1
 
     fig, axes, legend_ax = make_grid_with_right_legend(rows_total, cols_total)
-    split_labels = ['train', 'val', 'test']
+    split_labels = list(SPLIT_ORDER)
 
     # stack dataset blocks vertically
     row_offset = 0
@@ -295,15 +418,30 @@ def plot_f1_bar_subjects_multi(dataset_models_labeled, models_data, output_dir: 
                         continue
                     stats = extract_best_epoch_metrics(arr)
                     values = [stats['train'], stats['val'], stats['test']]
-                    # per-subject std is not available for single best-epoch value
                     stds = [0.0 for _ in values]
                     offset = (idx - len(model_order) / 2) * bar_width + bar_width / 2
-                    bars = ax.bar(x + offset, values, bar_width, label=model_name, color=model_colors.get(model_name), yerr=stds, capsize=3)
+                    colors = [
+                        split_color_for_model(model_name, model_colors, split)
+                        for split in split_labels
+                    ]
+                    bars = ax.bar(
+                        x + offset,
+                        values,
+                        bar_width,
+                        label=model_name,
+                        color=colors,
+                        edgecolor='black',
+                        yerr=stds,
+                        capsize=3,
+                    )
                     for b, v, s in zip(bars, values, stds):
                         xpos = b.get_x() + b.get_width() / 2
                         ypos = max(0.01, v * 0.02)
                         txt = f"{v:.2f} ± {s:.2f}"
-                        ax.text(xpos, ypos, txt, ha='center', va='bottom', rotation=90, fontsize=7, color='white')
+                        face_rgb = np.array(b.get_facecolor()[:3])
+                        luminance = 0.2126 * face_rgb[0] + 0.7152 * face_rgb[1] + 0.0722 * face_rgb[2]
+                        text_color = 'white' if luminance < 0.5 else 'black'
+                        ax.text(xpos, ypos, txt, ha='center', va='bottom', rotation=90, fontsize=7, color=text_color)
                 ax.set_xticks(x, [s.upper() for s in split_labels])
                 ax.set_ylabel("F1 Score")
                 ax.set_title(subject)
@@ -313,11 +451,35 @@ def plot_f1_bar_subjects_multi(dataset_models_labeled, models_data, output_dir: 
         # advance the row offset for the next dataset block
         row_offset += rows_each[d_idx]
 
-    handles = [Patch(facecolor=model_colors[m], label=m) for m in model_order if m in model_colors]
-    if handles:
-        legend_ax.legend(handles, [h.get_label() for h in handles], loc='center', ncol=1, frameon=True)
+    model_handles = [
+        Patch(facecolor=split_color_for_model(m, model_colors, 'val'), label=m)
+        for m in model_order
+        if m in model_colors
+    ]
+    split_handles = make_split_patch_handles(model_order, model_colors)
+    legend_handles: List[object] = model_handles.copy()
+    legend_labels: List[str] = [h.get_label() for h in model_handles]
+    for handle, label in split_handles:
+        legend_handles.append(handle)
+        legend_labels.append(label)
+    if legend_handles:
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc='upper center',
+            ncol=min(4, len(legend_handles)),
+            frameon=True,
+            handler_map=handler_map,
+            bbox_to_anchor=(0.5, 1.04),
+            borderpad=0.3,
+            labelspacing=0.3,
+            handlelength=1.2,
+            handletextpad=0.4,
+            title="Legend",
+        )
     fig.suptitle("Per Subject F1 at Best Validation Epoch (by dataset)")
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.92])
     save_path = output_dir / "subjects_f1_bar.png"
     fig.savefig(save_path, dpi=200)
     plt.close(fig)
@@ -378,25 +540,43 @@ def plot_metric_train_test(subjects, models_data, output_dir: Path, metric_prefi
             train = arr[:, SPLIT_COLUMNS[split_keys[0]]]
             test = arr[:, SPLIT_COLUMNS[split_keys[1]]]
             epochs = np.arange(len(train))
-            color = model_colors[model_name]
-            # use solid lines for both train and test; make train lines much thicker
-            ax.plot(epochs, train, color=color, linestyle='-', linewidth=3.5, alpha=0.95)
-            ax.plot(epochs, test, color=color, linestyle='-', linewidth=1.25, alpha=0.9)
+            ax.plot(
+                epochs,
+                train,
+                color=split_color_for_model(model_name, model_colors, 'train'),
+                **SPLIT_LINE_KWARGS['train'],
+            )
+            ax.plot(
+                epochs,
+                test,
+                color=split_color_for_model(model_name, model_colors, 'test'),
+                **SPLIT_LINE_KWARGS['test'],
+            )
         ax.set_title(subject)
         ax.set_xlabel("Epoch")
         ax.set_ylabel(ylabel)
     model_handles = [
-        Line2D([], [], color=model_colors.get(model_name), lw=3, label=model_name)
+        Line2D([], [], color=split_color_for_model(model_name, model_colors, 'val'), lw=3, label=model_name)
         for model_name in model_order
-        if model_colors.get(model_name) is not None
+        if model_name in model_colors
     ]
-    split_handles = [
-        Line2D([], [], color='black', linestyle='-', lw=3.5, label='Train'),
-        Line2D([], [], color='black', linestyle='-', lw=1.25, label='Test'),
-    ]
-    legend_handles = model_handles + split_handles
+    split_handles = make_split_line_handles(model_order, model_colors, splits=('train', 'test'))
+    legend_handles: List[object] = model_handles.copy()
+    legend_labels: List[str] = [h.get_label() for h in model_handles]
+    for handle, label in split_handles:
+        legend_handles.append(handle)
+        legend_labels.append(label)
     if legend_handles:
-        legend_ax.legend(legend_handles, [h.get_label() for h in legend_handles], loc='center', ncol=1, frameon=True, title="Legend")
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
+        legend_ax.legend(
+            legend_handles,
+            legend_labels,
+            loc='center',
+            ncol=1,
+            frameon=True,
+            title="Legend",
+            handler_map=handler_map,
+        )
     fig.suptitle(f"Subjects - {metric_prefix.upper()} Train/Test")
     fig.tight_layout()
     save_path = output_dir / f"subjects_{metric_prefix}_train_test.png"
@@ -425,7 +605,7 @@ def plot_f1_bar_subjects(subjects, best_stats, output_dir: Path, model_order, mo
     rows = math.ceil(len(subjects) / SUBJECT_GRID_COLS) or 1
     fig, axes_array, legend_ax = make_grid_with_right_legend(rows, SUBJECT_GRID_COLS)
     axes = axes_array.flatten()
-    split_labels = ['train', 'val', 'test']
+    split_labels = list(SPLIT_ORDER)
     for ax, subject in zip(axes, subjects):
         if subject is None:
             ax.axis('off')
@@ -437,34 +617,63 @@ def plot_f1_bar_subjects(subjects, best_stats, output_dir: Path, model_order, mo
             if stats is None:
                 continue
             values = [stats['train'], stats['val'], stats['test']]
-            # No per-subject std available here (single best-epoch value). Use 0.0 as placeholder
             stds = [0.0 for _ in values]
             offset = (idx - len(model_order) / 2) * bar_width + bar_width / 2
+            colors = [
+                split_color_for_model(model_name, model_colors, split)
+                for split in split_labels
+            ]
             bars = ax.bar(
                 x + offset,
                 values,
                 bar_width,
                 label=model_name,
-                color=model_colors[model_name],
+                color=colors,
+                edgecolor='black',
                 yerr=stds,
                 capsize=3,
             )
-            # annotate each bar with value ± std vertically inside the bar
             for b, v, s in zip(bars, values, stds):
                 xpos = b.get_x() + b.get_width() / 2
-                # place text slightly above the bar base so it grows upward
                 ypos = max(0.01, v * 0.02)
                 txt = f"{v:.2f} ± {s:.2f}"
-                ax.text(xpos, ypos, txt, ha='center', va='bottom', rotation=90, fontsize=7, color='white')
+                face_rgb = np.array(b.get_facecolor()[:3])
+                luminance = 0.2126 * face_rgb[0] + 0.7152 * face_rgb[1] + 0.0722 * face_rgb[2]
+                text_color = 'white' if luminance < 0.5 else 'black'
+                ax.text(xpos, ypos, txt, ha='center', va='bottom', rotation=90, fontsize=7, color=text_color)
         ax.set_xticks(x, [s.upper() for s in split_labels])
         ax.set_ylabel("F1 Score")
         ax.set_title(subject)
         ax.grid(axis='y', alpha=0.25)
-    handles = [Patch(facecolor=model_colors[m], label=m) for m in model_order if m in model_colors]
-    if handles:
-        legend_ax.legend(handles, [h.get_label() for h in handles], loc='center', ncol=1, frameon=True)
+    model_handles = [
+        Patch(facecolor=split_color_for_model(m, model_colors, 'val'), label=m)
+        for m in model_order
+        if m in model_colors
+    ]
+    split_handles = make_split_patch_handles(model_order, model_colors)
+    legend_handles: List[object] = model_handles.copy()
+    legend_labels: List[str] = [h.get_label() for h in model_handles]
+    for handle, label in split_handles:
+        legend_handles.append(handle)
+        legend_labels.append(label)
+    if legend_handles:
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
+        fig.legend(
+            legend_handles,
+            legend_labels,
+            loc='upper center',
+            ncol=min(4, len(legend_handles)),
+            frameon=True,
+            handler_map=handler_map,
+            bbox_to_anchor=(0.5, 1.04),
+            borderpad=0.3,
+            labelspacing=0.3,
+            handlelength=1.2,
+            handletextpad=0.4,
+            title="Legend",
+        )
     fig.suptitle("Per Subject F1 at Best Validation Epoch")
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.92])
     save_path = output_dir / "subjects_f1_bar.png"
     fig.savefig(save_path, dpi=200)
     plt.close(fig)
@@ -474,7 +683,7 @@ def plot_across_subjects_boxplot(subject_stats, output_dir: Path, model_order, m
     models = [m for m in model_order if subject_stats.get(m)]
     if not models:
         return
-    splits = ['train', 'val', 'test']
+    splits = list(SPLIT_ORDER)
     data = []
     positions = []
     colors = []
@@ -490,7 +699,7 @@ def plot_across_subjects_boxplot(subject_stats, output_dir: Path, model_order, m
             pos = base + offsets[model_idx]
             data.append(values)
             positions.append(pos)
-            colors.append(model_colors[model_name])
+            colors.append(split_color_for_model(model_name, model_colors, split))
 
     if not data:
         return
@@ -510,9 +719,27 @@ def plot_across_subjects_boxplot(subject_stats, output_dir: Path, model_order, m
     ax.set_ylabel("F1 Score")
     ax.set_title("Across Subjects F1 Distribution")
     ax.grid(axis='y', alpha=0.25)
-    legend_handles = [Line2D([0], [0], color=model_colors[model], lw=4, label=model) for model in models if model in model_colors]
+    model_handles = [
+        Line2D([0], [0], color=split_color_for_model(model, model_colors, 'val'), lw=4, label=model)
+        for model in models
+        if model in model_colors
+    ]
+    split_handles = make_split_patch_handles(models, model_colors)
+    legend_handles: List[object] = model_handles.copy()
+    legend_labels: List[str] = [h.get_label() for h in model_handles]
+    for handle, label in split_handles:
+        legend_handles.append(handle)
+        legend_labels.append(label)
     if legend_handles:
-        legend_ax.legend(legend_handles, [h.get_label() for h in legend_handles], title="Models", loc='center', frameon=True)
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
+        legend_ax.legend(
+            legend_handles,
+            legend_labels,
+            title="Legend",
+            loc='center',
+            frameon=True,
+            handler_map=handler_map,
+        )
     fig.tight_layout()
     save_path = output_dir / "across_subjects_f1_boxplot.png"
     fig.savefig(save_path, dpi=200)
@@ -523,7 +750,7 @@ def plot_across_subjects_bar(subject_stats, output_dir: Path, model_order, model
     models = [m for m in model_order if subject_stats.get(m)]
     if not models:
         return
-    splits = ['train', 'val', 'test']
+    splits = list(SPLIT_ORDER)
     x = np.arange(len(splits))
     width = 0.8 / len(models)
 
@@ -542,6 +769,7 @@ def plot_across_subjects_bar(subject_stats, output_dir: Path, model_order, model
                 means.append(np.nan)
                 stds.append(0.0)
         offset = (idx - (len(models) - 1) / 2) * width
+        colors = [split_color_for_model(model_name, model_colors, split) for split in splits]
         bars = ax.bar(
             x + offset,
             means,
@@ -549,7 +777,8 @@ def plot_across_subjects_bar(subject_stats, output_dir: Path, model_order, model
             yerr=stds,
             capsize=4,
             label=model_name,
-            color=model_colors[model_name],
+            color=colors,
+            edgecolor='black',
         )
         all_bars.append((bars, means, stds))
 
@@ -557,9 +786,26 @@ def plot_across_subjects_bar(subject_stats, output_dir: Path, model_order, model
     ax.set_ylabel("F1 Score")
     ax.set_title("Across Subjects Mean ± Std F1")
     ax.grid(axis='y', alpha=0.25)
-    legend_handles = [Patch(facecolor=model_colors[model], label=model) for model in models if model in model_colors]
-    if legend_handles:
-        legend_ax.legend(legend_handles, [h.get_label() for h in legend_handles], title="Models", loc='center', frameon=True)
+    legend_items: List[Patch] = []
+    legend_labels: List[str] = []
+    seen_datasets = set()
+    for model in models:
+        if model not in model_colors:
+            continue
+        dataset_name = model.split(" | ")[0]
+        if dataset_name in seen_datasets:
+            continue
+        seen_datasets.add(dataset_name)
+        legend_items.append(Patch(facecolor=split_color_for_model(model, model_colors, 'val')))
+        legend_labels.append(dataset_name)
+    if legend_items:
+        legend_ax.legend(
+            legend_items,
+            legend_labels,
+            title="Datasets",
+            loc='center',
+            frameon=True,
+        )
     fig.tight_layout()
     save_path = output_dir / "across_subjects_f1_bar.png"
     # annotate bars with mean ± std vertically inside each bar

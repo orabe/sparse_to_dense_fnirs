@@ -1,3 +1,4 @@
+from matplotlib.lines import Line2D
 def build_subject_grid(subjects, subject_cols):
     """Create a grid of subplots for per-subject plots."""
     n_subjects = len(subjects)
@@ -30,6 +31,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
+from matplotlib.legend_handler import HandlerTuple
 
 try:  # Switch to a non-interactive backend when possible.
     plt.switch_backend("Agg")
@@ -43,11 +45,12 @@ except Exception:
 # If the list is empty, all models for that dataset are included.
 INCLUDE = {
     "BallSqueezingHD_modified": [
-        # "CNN2D_BaselineV2_lr1e-3",
+    #     "CNN2D_BaselineV2_lr1e-3",
         "CNN2D_BaselineV2_lr1e-4",
-        # "CNN2D_BaselineV2_lr1e-5",
-        # "CNN2D_BaselineV2_lr1e-6",
-        # "CNN2D_BaselineV2_lr1e-7",
+        "CNN2D_BaselineV2_lr1e-4_old-K0",
+    #     "CNN2D_BaselineV2_lr1e-5",
+    #     "CNN2D_BaselineV2_lr1e-6",
+    #     "CNN2D_BaselineV2_lr1e-7",
     ],
     # "BallSqueezingHD_modified_plus_FreshMotor": [
         # "CNN2D_BaselineV2_lr1e-3_mix10",
@@ -74,6 +77,77 @@ SPLIT_COLUMNS = OrderedDict(
 )
 SPLIT_ORDER = ("train", "val", "test")
 SUBJECT_PATTERN = re.compile(r"(sub-[a-zA-Z0-9]+)")
+
+SPLIT_GRADIENT_FACTORS = {
+    "train": 1.4,
+    "val": 1.0,
+    "test": 0.6,
+}
+SPLIT_GRADIENT_LEVEL_LABELS = {
+    "train": "light",
+    "val": "mid",
+    "test": "dark",
+}
+GRADIENT_LEGEND_BASE_COLOR = (0.12156862745098039, 0.4666666666666667, 0.7058823529411765)
+
+MODEL_HATCHES = ["", "//", "\\\\", "xx", "..", "++", "oo", "**", "--", "||", "..//", "\\\\..", "//\\\\"]
+
+
+def assign_model_hatches(
+    combos: Sequence[Tuple[str, str]]
+) -> Dict[Tuple[str, str], str]:
+    hatches: Dict[Tuple[str, str], str] = {}
+    for idx, combo in enumerate(combos):
+        hatches[combo] = MODEL_HATCHES[idx % len(MODEL_HATCHES)]
+    return hatches
+
+
+def split_legend_label(split_key: str) -> str:
+    level = SPLIT_GRADIENT_LEVEL_LABELS[split_key]
+    return f"{split_key.capitalize()} ({level} shade)"
+
+
+def split_color_for_combo(
+    combo_key: Tuple[str, str],
+    model_colors: Mapping[Tuple[str, str], Tuple[float, float, float]],
+    split_key: str,
+) -> Tuple[float, float, float]:
+    base_color = model_colors.get(combo_key, GRADIENT_LEGEND_BASE_COLOR)
+    return adjust_lightness(base_color, SPLIT_GRADIENT_FACTORS[split_key])
+
+
+def build_split_line_handles(
+    split_config: Sequence[Tuple[str, str, str, Mapping[str, float]]],
+    combos: Sequence[Tuple[str, str]],
+    model_colors: Mapping[Tuple[str, str], Tuple[float, float, float]],
+) -> List[Tuple[Tuple[Line2D, ...], str]]:
+    handles: List[Tuple[Tuple[Line2D, ...], str]] = []
+    for _, _, split_key, style in split_config:
+        lines = tuple(
+            Line2D([], [], color=split_color_for_combo(combo, model_colors, split_key), **style)
+            for combo in combos
+        )
+        if lines:
+            handles.append((lines, split_legend_label(split_key)))
+    return handles
+
+
+def build_split_patch_handles(
+    combos: Sequence[Tuple[str, str]],
+    model_colors: Mapping[Tuple[str, str], Tuple[float, float, float]],
+) -> List[Tuple[Tuple[Patch, ...], str]]:
+    handles: List[Tuple[Tuple[Patch, ...], str]] = []
+    for split_key in SPLIT_ORDER:
+        patches = tuple(
+            Patch(
+                facecolor=split_color_for_combo(combo, model_colors, split_key),
+                edgecolor="black",
+            )
+            for combo in combos
+        )
+        if patches:
+            handles.append((patches, split_legend_label(split_key)))
+    return handles
 
 # Simple configuration block; update these values before executing the script.
 TRAINING_ROOT = Path("training")
@@ -115,7 +189,7 @@ def load_subject_arrays(loss_dir: Path) -> Dict[str, np.ndarray]:
     subject_data: Dict[str, np.ndarray] = {}
     files = sorted(loss_dir.glob("mats_*.*"))
     if not files:
-        files = sorted(loss_dir.glob("*sub-*.*"))
+        files = sorted(loss_dir.glob("*sub-*.*_new"))
     for file_path in files:
         subject = extract_subject_name(file_path.stem)
         if file_path.suffix == ".npy":
@@ -291,6 +365,7 @@ def plot_across_subject_boxplots(
                 value = subject_stats.get(split)
                 if value is not None and not np.isnan(value):
                     split_values[split].append(value)
+        base_color = model_colors.get(key, GRADIENT_LEGEND_BASE_COLOR)
         for split_idx, split in enumerate(SPLIT_ORDER):
             values = split_values[split]
             if not values:
@@ -298,12 +373,17 @@ def plot_across_subject_boxplots(
             position = base_positions[split_idx] + offsets[m_idx]
             box_data.append(values)
             box_positions.append(position)
-            color = model_colors[key]  # Use shared color mapping
-            box_colors.append(color)
+            box_colors.append(base_color)
             label = f"{key[0]} | {key[1]}"
             box_labels.append(label)
             if label not in handles:
-                handles[label] = Line2D([], [], color=color, lw=4, label=label)
+                handles[label] = Line2D(
+                    [],
+                    [],
+                    color=base_color,
+                    lw=4,
+                    label=label,
+                )
     if not box_data:
         ax.axis("off")
     else:
@@ -325,10 +405,14 @@ def plot_across_subject_boxplots(
         ax.set_ylabel("F1 Score")
         ax.set_title("Across-Subjects F1 Distribution", pad=18)
         ax.grid(axis="y", alpha=0.3)
-    if handles:
+    # Only show dataset/model legend items, not split shade items
+    legend_items: List[object] = list(handles.values())
+    legend_labels: List[str] = [handle.get_label() for handle in legend_items]
+    if legend_items:
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
         ax.legend(
-            handles.values(),
-            handles.keys(),
+            legend_items,
+            legend_labels,
             loc="upper right",
             ncol=1,
             frameon=True,
@@ -337,6 +421,7 @@ def plot_across_subject_boxplots(
             labelspacing=0.2,
             handlelength=1.0,
             handletextpad=0.3,
+            handler_map=handler_map,
         )
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     save_path = output_dir / "across_subjects_f1_boxplots.png"
@@ -352,7 +437,7 @@ def plot_across_subject_bars(
 ) -> None:
     # Correct single-axis bar plot implementation
     fig, ax = plt.subplots(figsize=(8, 6))
-    handles: Dict[str, Patch] = {}
+    dataset_handles: Dict[str, Line2D] = {}
     x = np.arange(len(SPLIT_ORDER))
     # Use INCLUDE dict order for model display
     def get_defined_order_keys(best_stats):
@@ -369,6 +454,7 @@ def plot_across_subject_bars(
         return order
     all_keys = get_defined_order_keys(best_stats)
     width = 0.8 / max(1, len(all_keys))
+    bar_text_size = 10
     for m_idx, key in enumerate(all_keys):
         means, stds = [], []
         for split in SPLIT_ORDER:
@@ -380,14 +466,18 @@ def plot_across_subject_bars(
                 means.append(np.nan)
                 stds.append(0.0)
         offset = (m_idx - (len(all_keys) - 1) / 2) * width
-        color = model_colors[key]
+        # Use the same color for all splits for a given dataset
+        dataset_color = model_colors.get(key, GRADIENT_LEGEND_BASE_COLOR)
+        split_colors = [dataset_color] * len(SPLIT_ORDER)
         bars = ax.bar(
             x + offset,
             means,
             width=width * 0.95,
             yerr=stds,
             capsize=4,
-            color=color,
+            color=split_colors,
+            edgecolor="black",
+            linewidth=1.2,
             label=f"{key[0]} | {key[1]}",
         )
         for bar, mean, std in zip(bars, means, stds):
@@ -396,24 +486,36 @@ def plot_across_subject_bars(
             xpos = bar.get_x() + bar.get_width() / 2
             ypos = bar.get_height() / 2
             txt = f"{mean:.2f} ± {std:.2f}"
-            # Choose contrasting color for text
-            try:
-                face_rgb = bar.get_facecolor()[:3]
-                text_color = 'white' if np.mean(face_rgb) < 0.7 else 'black'
-            except Exception:
-                text_color = 'black'
-            ax.text(xpos, ypos, txt, ha='center', va='center', rotation=90, fontsize=8, color=text_color)
-        label = f"{key[0]} | {key[1]}"
-        if label not in handles:
-            handles[label] = Patch(facecolor=color, label=label)
+            ax.text(
+                xpos,
+                ypos,
+                txt,
+                ha='center',
+                va='center',
+                rotation=90,
+                fontsize=bar_text_size,
+                color='black',
+            )
+        dataset_label = f"{key[0]} | {key[1]}"
+        if dataset_label not in dataset_handles:
+            dataset_handles[dataset_label] = Line2D(
+                [], [],
+                color=dataset_color,
+                lw=4,
+                label=dataset_label,
+            )
     ax.set_xticks(x, [split.upper() for split in SPLIT_ORDER])
     ax.set_ylabel("F1 Score")
     ax.set_title("Across-Subjects Mean ± STD F1")
     ax.grid(axis="y", alpha=0.3)
-    if handles:
+    # Match legend style/content to the boxplot: only dataset/model names
+    legend_items = list(dataset_handles.values())
+    legend_labels = [handle.get_label() for handle in legend_items]
+    if legend_items:
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
         ax.legend(
-            handles.values(),
-            handles.keys(),
+            legend_items,
+            legend_labels,
             loc="upper right",
             ncol=1,
             frameon=True,
@@ -422,6 +524,7 @@ def plot_across_subject_bars(
             labelspacing=0.2,
             handlelength=1.0,
             handletextpad=0.3,
+            handler_map=handler_map,
         )
     fig.tight_layout(rect=[0, 0, 1, 0.95])
     save_path = output_dir / "across_subjects_f1_bar.png"
@@ -437,16 +540,25 @@ def plot_subject_curves(
     subject_cols: int,
     metric: str,
     filename: str,
+    combos: Sequence[Tuple[str, str]],
 ) -> None:
     if not subjects:
         return
     fig, axes = build_subject_grid(subjects, subject_cols)
     combo_handles: Dict[str, Line2D] = {}
-    split_handles: Dict[str, Line2D] = {}
-    split_keys = {
-        "f1": ("train_f1", "test_f1"),
-        "loss": ("train_loss", "test_loss"),
+    split_config = {
+        "f1": [
+            ("Train", "train_f1", "train", {"lw": 2.2, "ls": "-"}),
+            ("Validation", "val_f1", "val", {"lw": 2.2, "ls": "-"}),
+            ("Test", "test_f1", "test", {"lw": 2.2, "ls": "-"}),
+        ],
+        "loss": [
+            ("Train", "train_loss", "train", {"lw": 2.2, "ls": "-"}),
+            ("Validation", "val_loss", "val", {"lw": 2.2, "ls": "-"}),
+            ("Test", "test_loss", "test", {"lw": 2.2, "ls": "-"}),
+        ],
     }[metric]
+    split_handles = build_split_line_handles(split_config, combos, model_colors)
     ylabel = "F1 Score" if metric == "f1" else "Loss"
     flat_axes = axes.flatten()
     for ax, subject in zip(flat_axes, subjects):
@@ -456,16 +568,43 @@ def plot_subject_curves(
                 arr = subject_map.get(subject)
                 if arr is None:
                     continue
-                color = model_colors[(dataset, model_name)]
+                combo_key = (dataset, model_name)
+                base_color = model_colors.get(combo_key, GRADIENT_LEGEND_BASE_COLOR)
                 epochs = np.arange(arr.shape[0])
-                train = arr[:, SPLIT_COLUMNS[split_keys[0]]]
-                test = arr[:, SPLIT_COLUMNS[split_keys[1]]]
-                ax.plot(epochs, train, color=color, linewidth=3, alpha=0.95)
-                ax.plot(epochs, test, color=color, linewidth=1.4, alpha=0.85)
                 label = f"{dataset} | {model_name}"
-                if label not in combo_handles:
-                    combo_handles[label] = Line2D([], [], color=color, lw=3, label=label)
-                plotted = True
+                model_plotted = False
+                # Always use best validation F1 epoch for vertical line, regardless of metric
+                val_f1_idx = SPLIT_COLUMNS["val_f1"]
+                val_f1_track = arr[:, val_f1_idx]
+                if np.all(np.isnan(val_f1_track)):
+                    best_val_epoch = arr.shape[0] - 1
+                else:
+                    best_val_epoch = int(np.nanargmax(val_f1_track))
+                for _, column_key, split_key, style in split_config:
+                    values = arr[:, SPLIT_COLUMNS[column_key]]
+                    if np.all(np.isnan(values)):
+                        continue
+                    split_color = split_color_for_combo(combo_key, model_colors, split_key)
+                    ax.plot(
+                        epochs,
+                        values,
+                        color=split_color,
+                        **style,
+                    )
+                    plotted = True
+                    model_plotted = True
+                # Add dashed vertical line at best validation epoch
+                if best_val_epoch is not None:
+                    ax.axvline(best_val_epoch, color="black", linestyle="--", linewidth=1.5, alpha=0.7, label="Best Val Epoch")
+                if model_plotted and label not in combo_handles:
+                    combo_handles[label] = Line2D(
+                        [],
+                        [],
+                        color=base_color,
+                        linestyle="-",
+                        linewidth=2.5,
+                        label=label,
+                    )
         if not plotted:
             ax.axis("off")
             continue
@@ -475,11 +614,17 @@ def plot_subject_curves(
         ax.grid(alpha=0.25)
     for ax in flat_axes[len(subjects) :]:
         ax.axis("off")
-    split_handles["Train"] = Line2D([], [], color="black", lw=3, label="Train")
-    split_handles["Test"] = Line2D([], [], color="black", lw=1.4, label="Test")
-    legend_items = list(combo_handles.values()) + list(split_handles.values())
-    legend_labels = [h.get_label() for h in legend_items]
+    legend_items: List[object] = list(combo_handles.values())
+    legend_labels: List[str] = [h.get_label() for h in legend_items]
+    # Add legend for vertical dashed line (best validation F1 epoch)
+    best_val_line = Line2D([], [], color="black", linestyle="--", linewidth=1.5, alpha=0.7, label="Best Val F1 Epoch")
+    legend_items.append(best_val_line)
+    legend_labels.append("Best Val F1 Epoch")
+    for handle, label in split_handles:
+        legend_items.append(handle)
+        legend_labels.append(label)
     if legend_items:
+        handler_map = {tuple: HandlerTuple(ndivide=None)}
         fig.legend(
             legend_items,
             legend_labels,
@@ -487,6 +632,7 @@ def plot_subject_curves(
             ncol=2,
             frameon=False,
             bbox_to_anchor=(0.5, 0.98),
+            handler_map=handler_map,
         )
     title = "Per-Subject F1 Curves" if metric == "f1" else "Per-Subject Loss Curves"
     fig.suptitle(title, y=1.01)
@@ -540,41 +686,60 @@ def main() -> None:
 
     plot_across_subject_boxplots(filtered_runs, best_stats, model_colors, OUTPUT_DIR)
     plot_across_subject_bars(filtered_runs, best_stats, model_colors, OUTPUT_DIR)
-    plot_per_subject_bars(subjects, best_stats, model_colors, per_subject_dir, subject_cols=SUBJECT_GRID_COLUMNS, filtered_runs=filtered_runs)
+    plot_per_subject_bars(
+        subjects,
+        best_stats,
+        per_subject_dir,
+        subject_cols=SUBJECT_GRID_COLUMNS,
+        filtered_runs=filtered_runs,
+        model_colors=model_colors,
+    )
+
+
 def plot_per_subject_bars(
     subjects: Sequence[str],
     best_stats: Mapping[Tuple[str, str], Mapping[str, Mapping[str, float]]],
-    model_colors: Mapping[Tuple[str, str], Tuple[float, float, float]],
     output_dir: Path,
     subject_cols: int,
     filtered_runs: Mapping[str, Mapping[str, Mapping[str, np.ndarray]]],
+    model_colors: Mapping[Tuple[str, str], Tuple[float, float, float]],
 ) -> None:
     if not subjects:
         return
     fig, axes = build_subject_grid(subjects, subject_cols)
     flat_axes = axes.flatten()
     combos = sorted(best_stats.keys(), key=lambda k: (0 if "BallSqueezing" in k[0] else 1, k[0], k[1]))
-    legend_handles = []
-    legend_labels = []
-    for idx_combo, combo in enumerate(combos):
-        color = model_colors[combo]
+    legend_handles: List[object] = []
+    legend_labels: List[str] = []
+    for combo in combos:
+        dataset_color = model_colors.get(combo, GRADIENT_LEGEND_BASE_COLOR)
         label = f"{combo[0]} | {combo[1]}"
-        legend_handles.append(
-            plt.matplotlib.patches.Patch(facecolor=color, label=label)
-        )
+        legend_handles.append(Line2D([], [], color=dataset_color, lw=4, label=label))
         legend_labels.append(label)
     for ax, subject in zip(flat_axes, subjects):
         plotted = False
         x = np.arange(len(SPLIT_ORDER))
         width = 0.8 / max(1, len(combos))
         for idx_combo, combo in enumerate(combos):
-            color = model_colors[combo]
             offset = (idx_combo - (len(combos) - 1) / 2) * width
             subject_stats = best_stats[combo].get(subject)
             if not subject_stats:
                 continue
             means = [subject_stats.get(split, np.nan) for split in SPLIT_ORDER]
-            bars = ax.bar(x + offset, means, width=width * 0.9, color=color)
+            values_arr = np.asarray(means, dtype=float)
+            if np.isnan(values_arr).all():
+                continue
+            # Use the same color for all splits for a given dataset
+            dataset_color = model_colors.get(combo, GRADIENT_LEGEND_BASE_COLOR)
+            colors = [dataset_color] * len(SPLIT_ORDER)
+            bars = ax.bar(
+                x + offset,
+                means,
+                width=width * 0.9,
+                color=colors,
+                edgecolor="black",
+                linewidth=0.6,
+            )
             for bar, mean in zip(bars, means):
                 if np.isnan(mean):
                     continue
@@ -596,23 +761,21 @@ def plot_per_subject_bars(
             ax.axis("off")
     for ax in flat_axes[len(subjects):]:
         ax.axis("off")
-    # Add legend above the grid
     fig.legend(
         legend_handles,
         legend_labels,
         loc="upper center",
-        ncol=min(3, len(legend_handles)),
+        ncol=1,
         frameon=True,
-        fontsize=8,
+        fontsize=14,
         borderpad=0.3,
         labelspacing=0.2,
-        handlelength=1.0,
+        handlelength=1.2,
         handletextpad=0.3,
-        bbox_to_anchor=(0.5, 1.10),  # Move legend higher above the grid
+        bbox_to_anchor=(0.5, 0.97),
     )
-    fig.suptitle("Per-Subject F1 (Best Validation Epoch)", y=1.01)
-    fig.subplots_adjust(top=0.85)  # Increase top margin for legend visibility
-    fig.tight_layout(rect=[0, 0, 1, 0.93])
+    fig.suptitle("Per-Subject F1 (Best Validation Epoch)", y=0.99, fontsize=20)
+    fig.tight_layout(rect=[0, 0, 1, 0.9])
     save_path = output_dir / "per_subject_f1_bars.png"
     fig.savefig(save_path, dpi=220)
     plt.close(fig)
@@ -624,6 +787,7 @@ def plot_per_subject_bars(
         subject_cols=subject_cols,
         metric="f1",
         filename="per_subject_f1_curves.png",
+        combos=combos,
     )
     plot_subject_curves(
         subjects,
@@ -633,6 +797,7 @@ def plot_per_subject_bars(
         subject_cols=subject_cols,
         metric="loss",
         filename="per_subject_loss_curves.png",
+        combos=combos,
     )
     print(f"Figures saved to: {output_dir.resolve()}")
 

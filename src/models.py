@@ -92,7 +92,7 @@ class CNN2D_BaselineV2(nn.Module):
             super().__init__()
             self.model = nn.Sequential(
             
-            nn.Conv2d(109, 64, kernel_size=(1, 3)),
+            nn.Conv2d(110, 64, kernel_size=(1, 3)),
             nn.ReLU(),
             nn.Dropout(0.6),
             nn.InstanceNorm2d(64),
